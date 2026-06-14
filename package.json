@@ -1,0 +1,8 @@
+{
+  "scripts": {
+    "start": "servor . index.html 5000 --reload"
+  },
+  "dependencies": {
+    "servor": "^4.0.2"
+  }
+}

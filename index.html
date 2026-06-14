@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Grand Strategy Command Theater</title>
+    
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        html, body {
+            width: 100%; height: 100%; min-height: 100vh;
+            background-color: #020617; color: #f8fafc;
+            font-family: 'Courier New', 'Courier', monospace; overflow: hidden;
+            display: flex; /* Aligns map workspace next to full height sidebar */
+        }
+        
+        /* Map Area Workspace */
+        #map-wrapper {
+            position: relative;
+            flex-grow: 1;
+            height: 100vh;
+            z-index: 1;
+        }
+        #map {
+            width: 100%; height: 100%;
+            background: #020617 !important;
+        }
+
+        /* INFRASTRUCTURE LAYER: Transparent user-interaction drawing vector deck */
+        #road-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 401; /* Layer directly on top of Leaflet tile pane grid sets */
+            pointer-events: none; /* Passively drop cursor clicks through to map by default */
+        }
+
+        /* Resizable Sidebar Interface Assembly */
+        #resize-divider {
+            width: 6px; height: 100vh;
+            background: #1e293b; cursor: col-resize;
+            z-index: 10000; transition: background 0.2s;
+        }
+        #resize-divider:hover, #resize-divider.dragging {
+            background: #00ff99;
+        }
+        #tactical-sidebar {
+            width: 40%; /* Default starting size constraint */
+            min-width: 250px; max-width: 75vw;
+            height: 100vh; background: #0f172a;
+            border-left: 1px solid #1e293b; z-index: 9999;
+            display: flex; flex-direction: column; padding: 25px;
+            box-shadow: -10px 0 25px rgba(0,0,0,0.5);
+        }
+
+        /* Controls Panel positioning overlay */
+        .top-control-bar {
+            position: absolute; top: 20px; left: 20px; right: 20px; height: 60px;
+            z-index: 9999; background: rgba(15, 23, 42, 0.95); backdrop-filter: blur(8px);
+            border: 1px solid #1e293b; border-radius: 4px;
+            display: flex; align-items: center; padding: 0 20px; gap: 15px;
+        }
+
+        .state-tactical-label {
+            background: #0f172a !important; border: 1px solid #334155 !important;
+            color: #00ff99 !important; font-weight: bold; padding: 6px 10px !important;
+            border-radius: 4px !important;
+        }
+        .state-tactical-label::before { display: none !important; }
+
+        select, button {
+            background: #1e293b; border: 1px solid #475569; color: #f8fafc;
+            padding: 8px 12px; border-radius: 4px; font-weight: bold; cursor: pointer;
+            font-family: inherit; transition: all 0.15s ease-in-out;
+        }
+        select:focus, button:hover { border-color: #00ff99; outline: none; }
+        button.active-view-mode { background: #00ff99; color: #020617; border-color: #00ff99; }
+        
+        /* Tactical Construction Mode Switch Variant */
+        #undo-road-btn, #clear-roads-btn {
+            border: 1px solid #475569;
+            color: #94a3b8;
+            background: transparent;
+            font-size: 0.85em;
+        }
+        #undo-road-btn:hover, #clear-roads-btn:hover {
+            border-color: #f59e0b;
+            color: #f59e0b;
+        }
+        #build-mode-btn {
+            border: 1px solid #00ff99;
+            color: #00ff99;
+            background: transparent;
+        }
+
+        .action-btn {
+            background: #020617; border: 1px solid #00ff99; color: #00ff99;
+            width: 100%; padding: 12px; font-weight: bold; margin-top: 15px;
+            transition: all 0.2s;
+        }
+        .action-btn:hover {
+            background: #00ff99; color: #020617;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="map-wrapper">
+        <div id="map"></div>
+        
+        <canvas id="road-canvas"></canvas>
+        
+        <div class="top-control-bar">
+            <button id="isolated-view-btn">State View</button>
+            <button id="strategic-view-btn" class="active-view-mode">US Overview</button>
+            
+            <button id="build-mode-btn">Draw Road: Off</button>
+            <button id="undo-road-btn" title="Undo last drawn road">↩ Undo Road</button>
+            <button id="clear-roads-btn" title="Remove all roads">🗑 Clear Roads</button>
+            
+            <span style="margin-left: auto; color: #94a3b8; font-size: 0.9em; font-weight: bold;">Region:</span>
+            
+            <select id="state-select">
+                <option value="">-- Select State --</option>
+                <option value="Texas">Texas</option>
+                <option value="California">California</option>
+                <option value="Florida">Florida</option>
+                <option value="Alabama">Alabama</option>
+                <option value="Maine">Maine</option>
+            </select>
+        </div>
+    </div>
+
+    <div id="resize-divider"></div>
+
+    <div id="tactical-sidebar">
+        <h2 style="color: #00ff99; font-size: 1.3em; letter-spacing: 1px; margin-bottom: 5px;">Info Panel</h2>
+        <p style="color: #475569; font-size: 0.8em; margin-bottom: 20px;">Click a city on the map to see its details</p>
+        <hr style="border: 0; border-top: 1px solid #1e293b; margin-bottom: 20px;">
+        
+        <div id="hud-data-stream" style="flex-grow: 1; display: flex; flex-direction: column;">
+            <p style="color: #64748b; font-size: 0.9em; line-height: 1.6; border: 1px dashed #1e293b; padding: 20px; background: rgba(2,6,23,0.3);">
+                Switch to <strong style="color:#94a3b8;">State View</strong> and click any city dot to see its details.
+            </p>
+        </div>
+
+        <div id="diplomacy-intel-panel" style="margin-top:18px;border-top:1px solid #1e293b;padding-top:14px;display:none;">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+                <h3 style="color:#94a3b8;font-size:0.78em;letter-spacing:1.5px;text-transform:uppercase;margin:0;">Nations Intel</h3>
+                <span id="diplo-last-update" style="color:#334155;font-size:0.68em;font-family:monospace;"></span>
+            </div>
+            <div id="diplomacy-intel-content" style="font-size:0.75em;color:#64748b;">
+                Waiting for game start...
+            </div>
+        </div>
+
+        <div id="battle-log-panel" style="margin-top:14px;border-top:1px solid #1e293b;padding-top:12px;display:none;">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+                <h3 style="color:#94a3b8;font-size:0.78em;letter-spacing:1.5px;text-transform:uppercase;margin:0;">Battle Log</h3>
+                <span style="color:#334155;font-size:0.68em;font-family:monospace;">last 10 events</span>
+            </div>
+            <div id="battle-log-content" style="font-size:0.73em;color:#64748b;">
+                No battles yet.
+            </div>
+        </div>
+    </div>
+
+    <script type="module" src="main.js"></script>
+    <script>
+        // Expose battle log renderer globally so strategyAI (module) can call it
+        window.renderBattleLog = function() {
+            const container = document.getElementById('battle-log-content');
+            const panel     = document.getElementById('battle-log-panel');
+            if (!container) return;
+            const log = window.GameState?.battleLog || [];
+            if (panel) panel.style.display = log.length ? 'block' : 'none';
+            if (!log.length) { container.innerHTML = 'No battles yet.'; return; }
+
+            const icons   = { captured: '🚩', repelled: '🛡️' };
+            const colors  = { captured: '#ef4444', repelled: '#22c55e' };
+            const labels  = { captured: 'captured', repelled: 'repelled' };
+
+            container.innerHTML = log.slice(0, 10).map(e => {
+                const icon  = icons[e.type]   || '⚔️';
+                const color = colors[e.type]  || '#94a3b8';
+                const lbl   = labels[e.type]  || e.type;
+                const atkAbbr = (window.getStateAbbr ? window.getStateAbbr(e.attacker) : e.attacker.slice(0,2)).toUpperCase();
+                const defAbbr = (window.getStateAbbr ? window.getStateAbbr(e.defender) : e.defender.slice(0,2)).toUpperCase();
+                const atkColor = window.getStateColor ? window.getStateColor(e.attacker) : '#64748b';
+                const defColor = window.getStateColor ? window.getStateColor(e.defender) : '#64748b';
+                return \`<div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;padding:4px 7px;background:#0f172a;border-radius:3px;border-left:2px solid \${color};">
+                    <span style="font-size:0.9em;">\${icon}</span>
+                    <span style="display:inline-block;width:22px;height:13px;background:\${atkColor};border-radius:1px;text-align:center;line-height:13px;font-size:5.5px;font-weight:bold;font-family:monospace;color:#fff;">\${atkAbbr}</span>
+                    <span style="color:#475569;font-size:0.8em;">\${lbl}</span>
+                    <span style="display:inline-block;width:22px;height:13px;background:\${defColor};border-radius:1px;text-align:center;line-height:13px;font-size:5.5px;font-weight:bold;font-family:monospace;color:#fff;">\${defAbbr}</span>
+                    <span style="color:#334155;font-size:0.7em;margin-left:auto;">\${e.time || ''}</span>
+                </div>\`;
+            }).join('');
+        };
+    </script>
+
+</body>
+</html>
